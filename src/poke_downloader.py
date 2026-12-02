@@ -1,7 +1,7 @@
 import requests
 import os
 from tqdm import tqdm
-from PIL import Image
+from PIL import Image, ImageEnhance
 import numpy as np
 from colorama import Fore, Style, init
 from yaspin import yaspin
@@ -74,7 +74,7 @@ def augment_image(img_path, output_dir, num_augmented=3):
     except Exception as e:
         print_colored(f"Erro ao aumentar {img_path}: {str(e)}", Fore.RED, '⚠️')
 
-def download_pokemon_images(pokemon_list, min_images=120):
+def download_pokemon_images(pokemon_list, min_images=120, augment=False):
     base_dir = os.path.abspath('dataset')
     os.makedirs(base_dir, exist_ok=True)
     
@@ -123,10 +123,13 @@ def download_pokemon_images(pokemon_list, min_images=120):
                 # Augmentação
                 original_images = [f for f in os.listdir(dir_path) if f.endswith('.png') and '_aug' not in f]
                 augmented = 0
+                if not augment:  # padrão: sem cópias em disco (train_light.py aumenta em memória)
+                    original_images = []
                 
                 with tqdm(total=min_images, desc=f"  {Fore.MAGENTA}Gerando aumentações{Style.RESET_ALL}", 
                          initial=len(os.listdir(dir_path)), leave=False) as aug_bar:
                     while len(os.listdir(dir_path)) < min_images and original_images:
+                        before = len(os.listdir(dir_path))
                         needed = min_images - len(os.listdir(dir_path))
                         per_image = max(needed // len(original_images) + 1, 1)
                         
@@ -141,6 +144,8 @@ def download_pokemon_images(pokemon_list, min_images=120):
                             augmented += per_image
                             if new_files >= min_images:
                                 break
+                        if len(os.listdir(dir_path)) == before:
+                            break  # nada foi gerado: evita loop infinito
                 
                 stats['augmented'] += augmented
                 stats['total'] += 1
@@ -168,4 +173,5 @@ if __name__ == "__main__":
             'aerodactyl', 'aipom', 'alakazam', 'absol', 'abra'
         ]
     
-    download_pokemon_images(pokemon_list, min_images=120)
+    import sys
+    download_pokemon_images(pokemon_list, min_images=120, augment='--augment' in sys.argv)

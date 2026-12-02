@@ -1,0 +1,8 @@
+# Só para rodar o modelo (API / predict.py). Sem TensorFlow: instala em segundos.
+ai-edge-litert
+numpy
+pillow
+fastapi
+uvicorn
+# opcional, só para: python src/predict.py --camera
+# opencv-python

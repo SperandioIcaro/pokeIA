@@ -1,9 +1,0 @@
-[core]
-	repositoryformatversion = 0
-	filemode = true
-	bare = true
-[lfs]
-	repositoryformatversion = 0
-[remote "origin"]
-	url = git@github.com:SperandioIcaro/pokeIA.git
-	fetch = +refs/heads/*:refs/remotes/origin/*

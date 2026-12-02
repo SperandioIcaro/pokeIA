@@ -1,133 +1,79 @@
-import os
-import sys
+"""API de reconhecimento (FastAPI + TFLite).
+
+  pip install -r requirements-infer.txt
+  uvicorn app:app --host 0.0.0.0 --port 8000      (rodando de dentro de src/)
+
+POST /predict  {"image": "<base64 ou data:image/...;base64,...>"}
+"""
 import base64
+import binascii
+import os
+from contextlib import asynccontextmanager
 from io import BytesIO
-from typing import Optional
 
-import numpy as np
 from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-from PIL import Image
-
-import tensorflow as tf
-from tensorflow.keras.models import load_model as keras_load_model
-
-from colorama import Fore, Style, init
-
 from fastapi.middleware.cors import CORSMiddleware
+from PIL import Image
+from pydantic import BaseModel
 
-import logging
-tf_logger = logging.getLogger('tensorflow')
-tf_logger.setLevel(logging.ERROR)
+from classifier import Classifier
 
-# Inicializações
-init(autoreset=True)
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
-tf.compat.v1.logging.set_verbosity(tf.compat.v1.logging.ERROR)
+MIN_CONFIDENCE = float(os.getenv("MIN_CONFIDENCE", "0.5"))
+MAX_B64_CHARS = 8_000_000  # ~6 MB de imagem
+state = {}
 
-# Configurações de diretórios e modelo
-BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-MODEL_PATH = os.path.join(BASE_DIR, 'pokemon_model.h5')
-DATASET_DIR = os.path.join(BASE_DIR, 'dataset')
 
-# Parâmetros da API
-IMG_SIZE = (160, 160)
-MIN_CONFIDENCE = 0.5
+@asynccontextmanager
+async def lifespan(_app):
+    state["clf"] = Classifier()  # carrega uma vez só
+    yield
 
-# Logs de inicialização
-print(f"{Fore.GREEN}🔧 Iniciando servidor...{Style.RESET_ALL}")
-print(f"{Fore.CYAN}📂 Caminho do modelo: {MODEL_PATH}{Style.RESET_ALL}")
-print(f"{Fore.CYAN}📂 Diretório do dataset: {DATASET_DIR}{Style.RESET_ALL}")
 
-# Carregamento do modelo e classes
-def load_model():
-    if not os.path.exists(MODEL_PATH):
-        print(f"{Fore.RED}ERRO: Modelo não encontrado em {MODEL_PATH}")
-        sys.exit("Execute o treinamento antes de iniciar a API.")
-    return keras_load_model(MODEL_PATH)
-
-def get_class_names():
-    if not os.path.exists(DATASET_DIR):
-        print(f"{Fore.RED}ERRO: Dataset não encontrado em {DATASET_DIR}{Style.RESET_ALL}")
-        sys.exit("Verifique a existência do diretório do dataset.")
-    return sorted(os.listdir(DATASET_DIR))
-
-MODEL = load_model()
-CLASS_NAMES = get_class_names()
-
-# Modelo Pydantic
-class ImageData(BaseModel):
-    image: str
-
-# Funções de processamento
-def base64_to_image(b64_string: str) -> Image.Image:
-    try:
-        image_data = base64.b64decode(b64_string)
-        image = Image.open(BytesIO(image_data))
-        if image.mode != "RGB":
-            image = image.convert("RGB")
-        return image
-    except Exception as e:
-        raise ValueError(f"Erro ao converter base64 em imagem: {str(e)}")
-
-def preprocess_image(image: Image.Image) -> np.ndarray:
-    try:
-        image = image.resize(IMG_SIZE)
-        img_array = np.array(image) / 255.0
-        img_array = np.expand_dims(img_array, axis=0)
-        return img_array
-    except Exception as e:
-        raise ValueError(f"Erro no pré-processamento da imagem: {str(e)}")
-
-def postprocess_prediction(predictions: np.ndarray) -> str:
-    confidence = np.max(predictions)
-    if confidence < MIN_CONFIDENCE:
-        raise ValueError(f"Confiança insuficiente: {confidence:.2f}")
-    index = int(np.argmax(predictions))
-    pokemon_name = CLASS_NAMES[index]
-    return pokemon_name
-
-# Aplicação FastAPI
-app = FastAPI(title="API de Predição de Pokémon", description="Recebe imagem em base64, converte para PNG e retorna o nome do Pokémon.")
-
-@app.post("/predict")
-async def predict(image_data: ImageData):
-    try:
-        print(f"{Fore.YELLOW}📥 Recebendo imagem (base64 length: {len(image_data.image)})...{Style.RESET_ALL}")
-        image = base64_to_image(image_data.image)
-        print(f"{Fore.GREEN}✅ Imagem convertida (Tamanho: {image.size}){Style.RESET_ALL}")
-    except ValueError as e:
-        print(f"{Fore.RED}❌ Erro na conversão da imagem: {str(e)}{Style.RESET_ALL}")
-        raise HTTPException(status_code=400, detail=str(e))
-    
-    try:
-        print(f"{Fore.YELLOW}🖼️ Processando imagem (Redimensionando para {IMG_SIZE})...{Style.RESET_ALL}")
-        processed_image = preprocess_image(image)
-        print(f"{Fore.GREEN}✅ Imagem processada (Shape: {processed_image.shape}){Style.RESET_ALL}")
-    except ValueError as e:
-        print(f"{Fore.RED}❌ Erro no pré-processamento: {str(e)}{Style.RESET_ALL}")
-        raise HTTPException(status_code=400, detail=str(e))
-    
-    try:
-        print(f"{Fore.YELLOW}🤖 Realizando predição...{Style.RESET_ALL}")
-        predictions = MODEL.predict(processed_image)
-        print(f"{Fore.GREEN}✅ Predição concluída (Confiança: {np.max(predictions):.2f}){Style.RESET_ALL}")
-        pokemon_name = postprocess_prediction(predictions)
-        print(f"{Fore.BLUE}🎉 Resultado: {pokemon_name} (Confiança: {np.max(predictions):.2f}){Style.RESET_ALL}")
-    except Exception as e:
-        print(f"{Fore.RED}❌ Erro na predição: {str(e)}{Style.RESET_ALL}")
-        raise HTTPException(status_code=500, detail=f"Erro na predição: {str(e)}")
-    
-    return {"status": "sucesso", "pokemon": pokemon_name}
-
+app = FastAPI(title="API de Predição de Pokémon", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],  # Permite todas origens
-    allow_methods=["POST"],
+    allow_origins=os.getenv("CORS_ORIGINS", "*").split(","),
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 
+
+class ImageData(BaseModel):
+    image: str
+
+
+def decode_image(b64: str) -> Image.Image:
+    if len(b64) > MAX_B64_CHARS:
+        raise ValueError("Imagem grande demais (reduza antes de enviar).")
+    if b64.startswith("data:"):
+        b64 = b64.split(",", 1)[-1]
+    try:
+        return Image.open(BytesIO(base64.b64decode(b64)))
+    except (binascii.Error, OSError) as e:
+        raise ValueError(f"Imagem inválida: {e}")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "classes": len(state["clf"].labels)}
+
+
+@app.post("/predict")
+def predict(data: ImageData):  # def (não async): roda em thread, não trava o servidor
+    try:
+        img = decode_image(data.image)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    top = state["clf"].predict(img, top_k=3)
+    best, conf = top[0]
+    return {
+        "status": "sucesso" if conf >= MIN_CONFIDENCE else "incerto",
+        "pokemon": best if conf >= MIN_CONFIDENCE else None,
+        "confidence": round(conf, 4),
+        "top": [{"pokemon": n, "confidence": round(c, 4)} for n, c in top],
+    }
+
+
 if __name__ == "__main__":
     import uvicorn
-    print(f"{Fore.MAGENTA}🚀 Servidor pronto em http://0.0.0.0:8000{Style.RESET_ALL}")
-    uvicorn.run("app:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run(app, host="0.0.0.0", port=int(os.getenv("PORT", "8000")))

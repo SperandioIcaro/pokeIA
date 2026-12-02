@@ -1,0 +1,9 @@
+# Treino (máquina de desenvolvimento). O README antigo fixava tensorflow 2.12,
+# mas o modelo .h5 do repo foi salvo com Keras 3 (TF >= 2.16).
+tensorflow>=2.16,<3
+numpy
+pillow
+requests
+tqdm
+colorama
+yaspin
