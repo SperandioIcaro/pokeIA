@@ -12,6 +12,11 @@ DATASET_DIR = ROOT / "dataset"
 MODEL_DIR = ROOT / "models"
 GRAY = 128  # cor de fundo usada em treino (val) e inferência -> tem que ser a mesma
 
+RENDER_PREFIX = "3d_"  # imagens feitas pelo gerador3d (3d_0001.png)
+
+# Nomes do pacote datasettemp que não são os da PokeAPI (1ª geração). Sem isso, cada um viraria duas classes.
+ALIASES = {"nidoran♀": "nidoran-f", "nidoran♂": "nidoran-m", "farfetch-d": "farfetchd", "mr.-mime": "mr-mime"}
+
 _AUG = re.compile(r"_aug\d+", re.I)
 
 
@@ -32,7 +37,8 @@ def resolve_dataset_dir(dataset_dir=DATASET_DIR):
 def class_name(folder):
     """'Aipom' e 'aipom' são o mesmo Pokémon -> 'aipom' (minúsculo, hífen no lugar de espaço/_),
     que é o formato da PokeAPI. Sem isso o Linux trata as duas pastas como classes diferentes."""
-    return folder.strip().lower().replace(" ", "-").replace("_", "-")
+    name = folder.strip().lower().replace(" ", "-").replace("_", "-")
+    return ALIASES.get(name, name)
 
 
 def list_dataset(dataset_dirs=DATASET_DIR):
@@ -74,6 +80,8 @@ def group_split(items, val_frac=0.2, seed=42):
 
     Cópias aumentadas (_augN) ficam do mesmo lado que o original. Sem isso, a
     acurácia de validação fica inflada (a rede "já viu" a imagem no treino).
+    Imagens do gerador3d vão todas para o treino: são o mesmo modelo de vários ângulos,
+    e a validação só diz algo útil se for feita com imagens de verdade.
     """
     rng = random.Random(seed)
     by_class = defaultdict(lambda: defaultdict(list))
@@ -81,9 +89,11 @@ def group_split(items, val_frac=0.2, seed=42):
         by_class[y][source_id(path)].append(path)
     train, val = [], []
     for y, groups in sorted(by_class.items()):
-        keys = sorted(groups)
+        renders = sorted(k for k in groups if k.startswith(RENDER_PREFIX))
+        train.extend((p, y) for k in renders for p in groups[k])
+        keys = sorted(k for k in groups if not k.startswith(RENDER_PREFIX))
         rng.shuffle(keys)
-        n_val = max(1, round(len(keys) * val_frac)) if len(keys) > 1 else 0
+        n_val = max(1, round(len(keys) * val_frac)) if len(keys) > 1 or (keys and renders) else 0
         val_keys = set(keys[:n_val])
         for k in keys:
             (val if k in val_keys else train).extend((p, y) for p in groups[k])

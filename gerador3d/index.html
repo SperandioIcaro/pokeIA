@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gerador 3D · PokeIA</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">{"imports": {"three": "./vendor/three.module.min.js"}}</script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+<header>
+  <h1>Gerador 3D</h1>
+  <p>Fotografa os modelos 3D de vários ângulos para treinar a PokeIA.</p>
+</header>
+<main>
+  <section class="pick" aria-label="Escolha dos Pokémon">
+    <div class="gens" id="gens" role="group" aria-label="Geração"></div>
+    <div class="tools">
+      <input id="search" type="search" placeholder="Buscar por nome ou número" aria-label="Buscar por nome ou número">
+      <button id="all" type="button">Marcar todos</button>
+      <button id="none" type="button">Desmarcar todos</button>
+    </div>
+    <p class="hint" id="summary" aria-live="polite"></p>
+    <div class="grid" id="grid"></div>
+  </section>
+
+  <aside>
+    <div class="stage"><canvas id="view" width="256" height="256"></canvas></div>
+    <p class="hint" id="caption">Clique em “ver” num Pokémon para testar os ângulos.</p>
+
+    <form id="options">
+      <label>Imagens por Pokémon <input id="count" type="number" min="1" max="500" value="40"></label>
+      <label>Tamanho (px)
+        <select id="size"><option>192</option><option selected>256</option><option>384</option><option>512</option></select>
+      </label>
+      <label>Giro para cada lado
+        <select id="turn">
+          <option value="60">60° (só a frente)</option>
+          <option value="120" selected>120° (frente e lados)</option>
+          <option value="180">180° (volta completa)</option>
+        </select>
+      </label>
+      <label>Câmera mais baixa (°) <input id="low" type="number" min="-60" max="80" value="-10"></label>
+      <label>Câmera mais alta (°) <input id="high" type="number" min="-60" max="80" value="40"></label>
+      <label class="check"><input id="light" type="checkbox" checked> Variar a luz</label>
+      <label class="check"><input id="skip" type="checkbox" checked> Pular os que já estão prontos</label>
+      <fieldset>
+        <legend>Salvar em</legend>
+        <label class="check"><input type="radio" name="dest" value="folder" id="destFolder"> <span id="folderName">Pasta do projeto</span></label>
+        <label class="check"><input type="radio" name="dest" value="zip" id="destZip"> Arquivo .zip (para o Kaggle)</label>
+      </fieldset>
+    </form>
+
+    <div class="run">
+      <button id="start" type="button" class="primary">Gerar imagens</button>
+      <button id="stop" type="button" hidden>Parar</button>
+    </div>
+    <progress id="bar" max="1" value="0" hidden></progress>
+    <p id="status" role="status"></p>
+    <ul id="errors"></ul>
+  </aside>
+</main>
+</body>
+</html>

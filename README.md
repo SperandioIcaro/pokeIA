@@ -23,7 +23,7 @@ treinar nada. Estas coisas **não** vão para o GitHub (estão no `.gitignore`):
 
 | O quê | Por quê |
 |---|---|
-| `dataset/`, `datasettemp/`, `data/` | imagens de treino: muito grandes |
+| `dataset/`, `datasettemp/`, `dataset3d/`, `data/` | imagens de treino: muito grandes |
 | `venv/` | ambiente do Python: grande e cada PC tem o seu |
 | `models/A_128/`, `models/B_160/` etc., `*.keras`, `*.h5`, `*.pkl` | testes de treino, pesados |
 | `logs/`, `logs_geral.txt` | saída dos treinos |
@@ -61,6 +61,24 @@ datasettemp/   (opcional, outro pacote com a mesma estrutura)
 
 - Baixar sprites da PokeAPI: `python src/poke_downloader.py`
 - Limpar imagens quebradas: `python src/clean_dataset.py`
+
+## Gerar imagens com modelos 3D
+
+Uma página que fotografa os modelos 3D (os mesmos do PokeApp) de vários ângulos, com filtro por geração:
+
+```bash
+python src/gerador3d.py        # abre http://localhost:8033, não precisa instalar nada
+```
+
+1. Escolha a geração e os Pokémon. O botão **ver** mostra os ângulos antes de gerar.
+2. Clique em **Gerar imagens**. Elas vão para `dataset3d/<pokemon>/3d_0001.png`, ou para um `.zip` se preferir.
+3. Treine junto com as outras: `python src/train_light.py --data dataset datasettemp dataset3d`
+
+O fundo é transparente de propósito: o treino pinta um fundo de cor diferente a cada vez. As imagens 3D entram só no
+treino, nunca na validação, para o acerto medido continuar valendo para imagens de verdade. Elas ajudam a IA a ver o
+Pokémon por outros lados, mas não substituem fotos reais.
+
+Precisa de internet para baixar os modelos. São modelos de fãs e pertencem à Nintendo/Game Freak: só para estudo.
 
 ## Treinar
 

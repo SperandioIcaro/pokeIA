@@ -1,0 +1,37 @@
+:root{color-scheme:dark;--ink:#0c100e;--panel:#151b18;--line:#2b3a33;--green:#2dd08f;--text:#eef3f0;--muted:#a3b1aa;--red:#ff7b80}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--ink);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+header{padding:20px 24px 12px}
+h1{margin:0;font-size:24px;color:var(--green)}
+header p,.hint{margin:4px 0;color:var(--muted);font-size:14px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:24px;padding:0 24px 32px;align-items:start}
+button,input,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:7px 11px}
+button{cursor:pointer}
+button:hover{border-color:var(--green)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:2px solid var(--green);outline-offset:2px}
+.gens,.tools,.run{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px}
+.gens button[aria-pressed=true],.primary{background:var(--green);border-color:var(--green);color:#04140d;font-weight:600}
+.tools input{flex:1;min-width:180px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:8px;margin-top:12px}
+.card{position:relative;background:var(--panel);border:1px solid var(--line);border-radius:8px;content-visibility:auto;contain-intrinsic-size:132px 168px}
+.card label{display:block;padding:8px;cursor:pointer;font-size:14px;overflow-wrap:anywhere}
+.card img{display:block;width:80px;height:80px;margin:0 auto 4px;image-rendering:pixelated}
+.card:has(input:checked){border-color:var(--green)}
+.card small{display:block;color:var(--muted)}
+.card button{position:absolute;top:5px;right:5px;padding:2px 8px;font-size:13px}
+aside{position:sticky;top:16px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
+.stage{background:repeating-conic-gradient(#59615d 0 25%,#474e4a 0 50%) 0 0/24px 24px;border-radius:6px;overflow:hidden}
+canvas{display:block;width:100%;height:auto}
+form{display:grid;gap:10px;margin:12px 0;font-size:14px}
+form label{display:flex;justify-content:space-between;align-items:center;gap:10px}
+form input[type=number]{width:84px}
+form select{max-width:180px}
+form label.check{justify-content:flex-start}
+form label span{overflow-wrap:anywhere}
+fieldset{border:1px solid var(--line);border-radius:6px;display:grid;gap:6px;margin:0;min-width:0}
+progress{width:100%;accent-color:var(--green)}
+#status{margin:8px 0;font-size:14px}
+#errors{margin:0;padding-left:18px;color:var(--red);font-size:14px;max-height:160px;overflow:auto}
+@media (max-width:820px){main{grid-template-columns:minmax(0,1fr);padding:0 16px 24px}aside{position:static;order:-1}}

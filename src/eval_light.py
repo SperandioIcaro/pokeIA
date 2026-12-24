@@ -12,7 +12,7 @@ import numpy as np
 from PIL import Image
 
 from classifier import Classifier
-from common import DATASET_DIR, MODEL_DIR, group_split, list_dataset
+from common import DATASET_DIR, MODEL_DIR, class_name, group_split, list_dataset
 
 SEED = 42  # o mesmo do train_light.py -> mesma validação
 
@@ -27,14 +27,14 @@ def main():
     classes, items = list_dataset(a.data)
     _, val = group_split(items, a.val_frac, SEED)
     clf = Classifier(a.model)
-    if clf.labels != classes:
+    if {class_name(n) for n in clf.labels} != set(classes):
         sys.exit("As pastas do dataset não batem com models/class_names.json (use os mesmos --data do treino).")
 
     ok1 = ok3 = 0
     times = []
     for p, y in val:
         t0 = time.perf_counter()
-        names = [n for n, _ in clf.predict(Image.open(p), top_k=3)]
+        names = [class_name(n) for n, _ in clf.predict(Image.open(p), top_k=3)]
         times.append(time.perf_counter() - t0)
         ok1 += names[0] == classes[y]
         ok3 += classes[y] in names

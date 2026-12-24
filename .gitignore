@@ -8,6 +8,7 @@ env/
 
 # Ignore dataset directory
 dataset/
+dataset3d/
 test_images/
 
 # Ignore Jupyter Notebook checkpoints
