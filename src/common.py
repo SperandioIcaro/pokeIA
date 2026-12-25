@@ -21,13 +21,32 @@ REAL_PREFIX = "real_"  # fotos de verdade, confirmadas no app (fotos_reais/)
 
 # Nomes do pacote datasettemp que não são os da PokeAPI. Sem isso, cada um viraria duas classes.
 ALIASES = {"nidoran♀": "nidoran-f", "nidoran♂": "nidoran-m", "farfetch-d": "farfetchd", "mr.-mime": "mr-mime",
-           "mime-jr.": "mime-jr", "frillish": "frillish-male", "jellicent": "jellicent-male"}
+           "mime-jr.": "mime-jr", "frillish": "frillish-male", "jellicent": "jellicent-male",
+           "pyroar": "pyroar-male", "flabébé": "flabebe", "mimikyu": "mimikyu-disguised", "type:-null": "type-null",
+           "sirfetch'd": "sirfetchd", "sirfetch-d": "sirfetchd", "mr.-rime": "mr-rime"}
 
 # Pokémon que o datasettemp separa por forma ("Deoxys (Attack Forme)"): todas viram um só, com o nome da PokeAPI.
 FORMS = {"deoxys": "deoxys-normal", "burmy": "burmy", "wormadam": "wormadam-plant", "giratina": "giratina-altered",
          "shaymin": "shaymin-land", "basculin": "basculin-red-striped", "darmanitan": "darmanitan-standard",
          "tornadus": "tornadus-incarnate", "thundurus": "thundurus-incarnate", "landorus": "landorus-incarnate",
-         "keldeo": "keldeo-ordinary", "meloetta": "meloetta-aria"}
+         "keldeo": "keldeo-ordinary", "meloetta": "meloetta-aria",
+         "meowstic": "meowstic-male", "aegislash": "aegislash-shield", "pumpkaboo": "pumpkaboo-average",
+         "gourgeist": "gourgeist-average", "zygarde": "zygarde-50", "hoopa": "hoopa", "oricorio": "oricorio-baile",
+         "lycanroc": "lycanroc-midday", "wishiwashi": "wishiwashi-solo", "minior": "minior-red-meteor",
+         "toxtricity": "toxtricity-amped", "eiscue": "eiscue-ice", "indeedee": "indeedee-male",
+         "morpeko": "morpeko-full-belly", "zacian": "zacian", "zamazenta": "zamazenta",
+         "urshifu": "urshifu-single-strike", "basculegion": "basculegion-male", "enamorus": "enamorus-incarnate",
+         "oinkologne": "oinkologne-male", "maushold": "maushold-family-of-four", "palafin": "palafin-zero",
+         "squawkabilly": "squawkabilly-green-plumage", "tatsugiri": "tatsugiri-curly", "gimmighoul": "gimmighoul",
+         "dudunsparce": "dudunsparce-two-segment", "ogerpon": "ogerpon", "terapagos": "terapagos"}
+
+# Modelos 3D que vêm esticados, sem cor ou em pedaços: as imagens 3d_... deles ficam fora do treino.
+BAD_RENDERS = set("""
+ekans dratini dragonair chikorita suicune seviper milotic rayquaza burmy lopunny magmortar snivy servine serperior
+darmanitan-standard cofagrigus ferrothorn eelektrik lampent chandelure flabebe floette florges honedge zygarde-50
+comfey pyukumuku drampa dhelmise marshadow meltan silicobra falinks spectrier basculegion-male quaquaval grafaiai
+gholdengo hydrapple pecharunt
+""".split())
 
 # Pokémon de cada geração, com o nome da PokeAPI (opção --geracoes).
 GEN1 = set("""
@@ -90,7 +109,48 @@ golurk pawniard bisharp bouffalant rufflet braviary vullaby mandibuzz heatmor du
 volcarona cobalion terrakion virizion tornadus-incarnate thundurus-incarnate reshiram zekrom landorus-incarnate kyurem
 keldeo-ordinary meloetta-aria genesect
 """.split())
-GENERATIONS = {1: GEN1, 2: GEN2, 3: GEN3, 4: GEN4, 5: GEN5}
+GEN6 = set("""
+chespin quilladin chesnaught fennekin braixen delphox froakie frogadier greninja bunnelby diggersby fletchling
+fletchinder talonflame scatterbug spewpa vivillon litleo pyroar-male flabebe floette florges skiddo gogoat pancham
+pangoro furfrou espurr meowstic-male honedge doublade aegislash-shield spritzee aromatisse swirlix slurpuff inkay
+malamar binacle barbaracle skrelp dragalge clauncher clawitzer helioptile heliolisk tyrunt tyrantrum amaura aurorus
+sylveon hawlucha dedenne carbink goomy sliggoo goodra klefki phantump trevenant pumpkaboo-average gourgeist-average
+bergmite avalugg noibat noivern xerneas yveltal zygarde-50 diancie hoopa volcanion
+""".split())
+GEN7 = set("""
+rowlet dartrix decidueye litten torracat incineroar popplio brionne primarina pikipek trumbeak toucannon yungoos
+gumshoos grubbin charjabug vikavolt crabrawler crabominable oricorio-baile cutiefly ribombee rockruff lycanroc-midday
+wishiwashi-solo mareanie toxapex mudbray mudsdale dewpider araquanid fomantis lurantis morelull shiinotic salandit
+salazzle stufful bewear bounsweet steenee tsareena comfey oranguru passimian wimpod golisopod sandygast palossand
+pyukumuku type-null silvally minior-red-meteor komala turtonator togedemaru mimikyu-disguised bruxish drampa dhelmise
+jangmo-o hakamo-o kommo-o tapu-koko tapu-lele tapu-bulu tapu-fini cosmog cosmoem solgaleo lunala nihilego buzzwole
+pheromosa xurkitree celesteela kartana guzzlord necrozma magearna marshadow poipole naganadel stakataka blacephalon
+zeraora meltan melmetal
+""".split())
+GEN8 = set("""
+grookey thwackey rillaboom scorbunny raboot cinderace sobble drizzile inteleon skwovet greedent rookidee corvisquire
+corviknight blipbug dottler orbeetle nickit thievul gossifleur eldegoss wooloo dubwool chewtle drednaw yamper boltund
+rolycoly carkol coalossal applin flapple appletun silicobra sandaconda cramorant arrokuda barraskewda toxel
+toxtricity-amped sizzlipede centiskorch clobbopus grapploct sinistea polteageist hatenna hattrem hatterene impidimp
+morgrem grimmsnarl obstagoon perrserker cursola sirfetchd mr-rime runerigus milcery alcremie falinks pincurchin snom
+frosmoth stonjourner eiscue-ice indeedee-male morpeko-full-belly cufant copperajah dracozolt arctozolt dracovish
+arctovish duraludon dreepy drakloak dragapult zacian zamazenta eternatus kubfu urshifu-single-strike zarude regieleki
+regidrago glastrier spectrier calyrex wyrdeer kleavor ursaluna basculegion-male sneasler overqwil enamorus-incarnate
+""".split())
+GEN9 = set("""
+sprigatito floragato meowscarada fuecoco crocalor skeledirge quaxly quaxwell quaquaval lechonk oinkologne-male
+tarountula spidops nymble lokix pawmi pawmo pawmot tandemaus maushold-family-of-four fidough dachsbun smoliv dolliv
+arboliva squawkabilly-green-plumage nacli naclstack garganacl charcadet armarouge ceruledge tadbulb bellibolt wattrel
+kilowattrel maschiff mabosstiff shroodle grafaiai bramblin brambleghast toedscool toedscruel klawf capsakid scovillain
+rellor rabsca flittle espathra tinkatink tinkatuff tinkaton wiglett wugtrio bombirdier finizen palafin-zero varoom
+revavroom cyclizar orthworm glimmet glimmora greavard houndstone flamigo cetoddle cetitan veluza dondozo
+tatsugiri-curly annihilape clodsire farigiraf dudunsparce-two-segment kingambit great-tusk scream-tail brute-bonnet
+flutter-mane slither-wing sandy-shocks iron-treads iron-bundle iron-hands iron-jugulis iron-moth iron-thorns frigibax
+arctibax baxcalibur gimmighoul gholdengo wo-chien chien-pao ting-lu chi-yu roaring-moon iron-valiant koraidon miraidon
+walking-wake iron-leaves dipplin poltchageist sinistcha okidogi munkidori fezandipiti ogerpon archaludon hydrapple
+gouging-fire raging-bolt iron-boulder iron-crown terapagos pecharunt
+""".split())
+GENERATIONS = {1: GEN1, 2: GEN2, 3: GEN3, 4: GEN4, 5: GEN5, 6: GEN6, 7: GEN7, 8: GEN8, 9: GEN9}
 
 _AUG = re.compile(r"_aug\d+", re.I)
 

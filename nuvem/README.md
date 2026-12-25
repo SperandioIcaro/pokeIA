@@ -66,7 +66,7 @@ No fim ele mostra o **endereço da IA**. Guarde: ele vai no PokeApp. Por enquant
 | Conta de serviço | `pokeia-build@...` |
 
 4. Na lista de gatilhos, clique em **Executar** para publicar a primeira vez.
-5. Quando terminar, abra `https://ENDEREÇO/health`. Tem que aparecer `{"ok":true,"classes":649}`.
+5. Quando terminar, abra `https://ENDEREÇO/health`. Tem que aparecer `{"ok":true,"classes":1025}`.
 
 Daqui para a frente, basta dar `git push` na `main`.
 

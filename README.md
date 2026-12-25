@@ -6,7 +6,7 @@ IA que descobre **qual Pokémon aparece numa imagem**: foto de arquivo, webcam o
 ## Como funciona (resumão)
 
 1. Você coloca as imagens em pastas, uma pasta por Pokémon (`dataset/pikachu/...`).
-2. `src/train_siglip.py` treina a IA: um modelo pronto do Google (SigLIP) congelado + uma camada final treinada com as
+2. `src/train_siglip.py` treina a IA: um modelo pronto do Google (SigLIP), com o final dele e uma camada nova ajustados às
    suas imagens, transformadas na hora em fotos simuladas de celular (tela, carta, reflexo, inclinação).
 3. O treino salva `models/pokemon.tflite` (o modelo) e `models/class_names.json` (os nomes).
 4. A API (`src/app.py`) ou o `src/predict.py` usam esse modelo para dizer quem é o Pokémon.
@@ -79,10 +79,11 @@ datasettemp/   (opcional, outro pacote com a mesma estrutura)
 ## Treinar
 
 Treino forte (o do modelo atual). Precisa de uma pasta com fotos quaisquer, sem Pokémon, para usar de fundo, e baixa
-~760 MB na primeira vez. Com GPU é bem mais rápido:
+~760 MB na primeira vez. Precisa de GPU: numa CPU leva dias.
+O jeito mais fácil é o notebook do Kaggle, que faz tudo sozinho. Com uma GPU no PC:
 
 ```bash
-python src/train_siglip.py --data dataset datasettemp --fundos fundos --geracoes 1 2 3 4 5
+python src/train_siglip.py --data dataset datasettemp --fundos fundos --geracoes 1 2 3 4 5 6 7 8 9
 ```
 
 | Opção | Para quê |
@@ -90,16 +91,21 @@ python src/train_siglip.py --data dataset datasettemp --fundos fundos --geracoes
 | `--data` | uma ou mais pastas de imagens (pastas com o mesmo nome se juntam). Junte `fotos_reais` quando tiver |
 | `--fundos` | pasta com fotos de fundo (pelo menos 20) |
 | `--geracoes` | só essas gerações; sem isso, todas as pastas |
-| `--vistas` | fotos simuladas por imagem (padrão 4) |
+| `--vistas` | fotos simuladas de cada Pokémon no ajuste fino (padrão 400) |
+| `--horas` | para e guarda o andamento depois desse tempo |
+| `--partes` | pasta do andamento (padrão `treino_parcial/`): rode o mesmo comando para continuar |
 | `--out pasta` | onde salvar (padrão `models/`, por cima do atual: guarde uma cópia antes) |
 
-O modelo atual conhece 649 Pokémon (gerações 1 a 5). Um Pokémon fora deles vira o mais parecido. Resultados:
+O modelo atual conhece os 1.025 Pokémon, da 1ª à 9ª geração. Resultados:
 
-| Teste | Acerto |
-|---|---|
-| 19 fotos reais de tela de PC (só 1ª geração) | 19 de 19 |
-| 1.933 fotos simuladas, gerações 1 a 5 | 86% (entre os 3 primeiros: 93%) |
-| Por geração, nas simuladas (1ª a 5ª) | 86%, 89%, 87%, 85%, 86% |
+| Teste | Modelo anterior (649) | Modelo atual (1.025) |
+|---|---|---|
+| 19 fotos reais de tela de PC (só 1ª geração) | 19 de 19 | 19 de 19 |
+| Fotos simuladas, gerações 1 a 5 | 87% | 96% |
+| Fotos simuladas, gerações 6 a 9 | não conhecia | 96% |
+
+As fotos simuladas são 2 por Pokémon (tela e carta), com imagens dos jogos do Switch que nenhum dos dois viu no treino.
+Com `MIN_CONFIDENCE=0.6`, o modelo atual responde em 95% delas e acerta 99% dessas.
 
 São ~35 ms por imagem na CPU. O SigLIP B/16 é do Google, com licença Apache 2.0.
 
@@ -114,7 +120,7 @@ uma vez com `bash treinar_tudo.sh`.
 ## Usar
 
 ```bash
-python src/eval_light.py --data dataset datasettemp --geracoes 1 2 3 4 5   # mede o modelo
+python src/eval_light.py --data dataset datasettemp --geracoes 1 2 3 4 5 6 7 8 9   # mede o modelo
 python src/predict.py foto.png                        # reconhece arquivos
 python src/predict.py --camera                        # webcam (pip install opencv-python)
 MIN_CONFIDENCE=0.6 bash rodar_api.sh                  # sobe a API na porta 8000
@@ -122,7 +128,7 @@ MIN_CONFIDENCE=0.6 bash rodar_api.sh                  # sobe a API na porta 8000
 
 A API:
 
-- `GET /health` → `{"ok": true, "classes": 649}` (quantos Pokémon o modelo conhece)
+- `GET /health` → `{"ok": true, "classes": 1025}` (quantos Pokémon o modelo conhece)
 - `POST /predict` com `{"image": "<base64>"}` → `{"status": "sucesso" | "incerto", "pokemon": "aipom", "confidence": 0.91, "top": [...]}`.
   Com `"find": true` no pedido, acha o Pokémon antes e devolve também `"found": {"crop", "outline", "details"}` (de 0 a 1
   na imagem) ou `null` se não achou

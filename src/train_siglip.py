@@ -1,17 +1,23 @@
-"""Treino forte: SigLIP (Google, licença Apache 2.0) + camada final treinada com as suas imagens -> TFLite.
+"""Treino forte: SigLIP (Google, licença Apache 2.0) ajustado com as suas imagens -> TFLite.
 
-O SigLIP já viu milhões de imagens da internet e reconhece Pokémon até em foto de tela. Aqui ele fica congelado e só
-a camada final é treinada, começando pelos nomes dos Pokémon. O modelo sai com ~95 MB e roda na mesma API.
+O SigLIP já viu milhões de imagens da internet e reconhece Pokémon até em foto de tela. O treino tem três etapas:
+  1. camada final: começa pelos nomes dos Pokémon e aprende com o resto do SigLIP congelado;
+  2. ajuste fino: a camada final e os 2 últimos blocos do SigLIP aprendem juntos, com fotos simuladas sempre novas;
+  3. ajuste final: um pouco mais, agora usando também as imagens que estavam guardadas para medir.
 
   pip install sentencepiece
   python src/train_siglip.py --data dataset --geracoes 1 --fundos pasta_de_fotos
 
-Baixa ~760 MB na primeira vez. Saídas em models/: pokemon.tflite e class_names.json
+Baixa ~760 MB na primeira vez e precisa de GPU (numa CPU leva dias). O andamento fica em --partes: se o treino parar,
+rode o mesmo comando para continuar. Saídas em models/: pokemon.tflite e class_names.json
 """
 import argparse
+import contextlib
+import hashlib
 import io
 import os
 import sys
+import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -23,21 +29,25 @@ import tensorflow as tf
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageOps
 
 from classifier import Classifier, letterbox
-from common import (DATASET_DIR, GENERATIONS, MODEL_DIR, REAL_PREFIX, RENDER_PREFIX, ROOT, drop_unreadable, group_split,
-                    list_dataset, names_of, open_rgba, save_labels, source_id)
+from common import (BAD_RENDERS, DATASET_DIR, FORMS, GENERATIONS, MODEL_DIR, REAL_PREFIX, RENDER_PREFIX, ROOT,
+                    drop_unreadable, group_split, list_dataset, names_of, open_rgba, save_labels, source_id)
 
 SEED = 42
 SIZE, DIM, HEADS, BLOCKS = 224, 768, 12, 12
 WEIGHTS_URL = "https://storage.googleapis.com/big_vision/siglip/webli_en_b16_224_63724782.npz"
 VOCAB_URL = "https://storage.googleapis.com/t5-data/vocabs/cc_en.32000/sentencepiece.model"
 PROMPTS = ("{}, a pokemon", "a photo of {} pokemon", "pokemon card of {}")
-SPOKEN = {"nidoran-f": "nidoran female", "nidoran-m": "nidoran male", "mr-mime": "mr. mime", "farfetchd": "farfetch'd",
-          "mime-jr": "mime jr.", "porygon-z": "porygon-z", "ho-oh": "ho-oh", "deoxys-normal": "deoxys",
-          "wormadam-plant": "wormadam", "giratina-altered": "giratina", "shaymin-land": "shaymin",
-          "basculin-red-striped": "basculin", "darmanitan-standard": "darmanitan", "frillish-male": "frillish",
-          "jellicent-male": "jellicent", "tornadus-incarnate": "tornadus", "thundurus-incarnate": "thundurus",
-          "landorus-incarnate": "landorus", "keldeo-ordinary": "keldeo", "meloetta-aria": "meloetta"}
+# Como o nome é falado, quando é diferente do nome da PokeAPI ("deoxys-normal" -> "deoxys").
+SPOKEN = {slug: name for name, slug in FORMS.items()}
+SPOKEN |= {"nidoran-f": "nidoran female", "nidoran-m": "nidoran male", "mr-mime": "mr. mime", "mime-jr": "mime jr.",
+           "mr-rime": "mr. rime", "farfetchd": "farfetch'd", "sirfetchd": "sirfetch'd", "type-null": "type: null",
+           "frillish-male": "frillish", "jellicent-male": "jellicent", "pyroar-male": "pyroar",
+           "mimikyu-disguised": "mimikyu", "porygon-z": "porygon-z", "ho-oh": "ho-oh", "jangmo-o": "jangmo-o",
+           "hakamo-o": "hakamo-o", "kommo-o": "kommo-o"}
 SCALE = 50.0
+KEEP = 0.2  # quanto a camada final é puxada de volta para o que o SigLIP já sabe
+TUNED = 2  # blocos finais do SigLIP que também aprendem
+BATCH = 64
 L = tf.keras.layers
 
 
@@ -286,23 +296,85 @@ def camera_view(path, photos, rng):
     return np.asarray(letterbox(im, SIZE) if rng.random() < 0.5 else ImageOps.fit(im, (SIZE, SIZE)), np.uint8)
 
 
-def extract(encoder, items, views, photos, seed, title):
-    """Passa várias fotos simuladas de cada imagem pelo SigLIP -> (vetores, classes). Foto real conta 5 vezes mais."""
-    jobs = [(p, y, i, v) for i, (p, y) in enumerate(items) for v in range(views * (5 if is_real(p) else 1))]
-    feats, step = [], 256
+def make_plan(items, views, seed):
+    """Sorteia "views" fotos simuladas para cada Pokémon, passando por todas as imagens dele antes de repetir.
+    Assim quem tem poucas imagens treina tanto quanto quem tem muitas. Foto real entra 5 vezes mais.
+    -> [(caminho, classe), ...] embaralhado"""
+    by, rng = {}, np.random.default_rng(seed)
+    for p, y in items:
+        by.setdefault(y, []).extend([p] * (5 if is_real(p) else 1))
+    plan = []
+    for y, paths in sorted(by.items()):
+        turns = [rng.permutation(len(paths)) for _ in range(views // len(paths) + 1)]
+        plan += [(paths[i], y) for i in np.concatenate(turns)[:views]]
+    return [plan[i] for i in rng.permutation(len(plan))]
+
+
+def simulate(plan, photos, seed, step):
+    """Faz as fotos simuladas em paralelo, "step" por vez, já adiantando as próximas enquanto a GPU trabalha."""
+    def one(k):
+        return camera_view(plan[k][0], photos, np.random.default_rng((*np.atleast_1d(seed), k)))
     with ThreadPoolExecutor(os.cpu_count() or 4) as pool:
-        def batch(k):
-            return list(pool.map(lambda j: camera_view(j[0], photos, np.random.default_rng((seed, j[2], j[3]))),
-                                 jobs[k:k + step]))
-        for k in range(0, len(jobs), step):
-            feats.append(encoder.predict(np.stack(batch(k)).astype(np.float32), batch_size=32, verbose=0))
-            if k // step % 10 == 0:
-                print(f"  {title}: {min(k + step, len(jobs))}/{len(jobs)}", flush=True)
-    return np.concatenate(feats), np.array([j[1] for j in jobs])
+        waiting = []
+        for k in range(0, len(plan) + 2 * step, step):
+            if k < len(plan):
+                waiting.append([pool.submit(one, i) for i in range(k, min(k + step, len(plan)))])
+            if len(waiting) > 2 or k >= len(plan):
+                if waiting:
+                    yield np.stack([f.result() for f in waiting.pop(0)]).astype(np.float32)
+
+
+class Progress:
+    """Guarda o andamento em disco e para o treino, com tudo salvo, quando o tempo acaba."""
+    def __init__(self, folder, key, hours):
+        self.folder = Path(folder) / hashlib.sha1(repr(key).encode()).hexdigest()[:12]
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.start, self.limit = time.time(), hours * 3600
+
+    def load(self, name):
+        path = self.folder / f"{name}.npz"
+        if not path.exists():
+            return None
+        with np.load(path) as z:
+            return [z[k] for k in z.files]
+
+    def save(self, name, arrays):
+        tmp = self.folder / f"{name}.parcial.npz"
+        np.savez(tmp, *arrays)
+        tmp.replace(self.folder / f"{name}.npz")
+
+    def check(self):
+        if self.limit and time.time() - self.start > self.limit:
+            print(f"\nTEMPO ESGOTADO: o andamento está em {self.folder.parent}. Rode de novo para continuar.")
+            sys.exit(3)
+
+
+def left(start, done, total):
+    minutes = (time.time() - start) / max(done, 1) * (total - done) / 60
+    return f"faltam ~{minutes:.0f} min" if minutes >= 1 else "quase lá"
+
+
+def extract(encoder, plan, photos, seed, title, progress):
+    """Passa as fotos simuladas pelo SigLIP -> (vetores, classes). Salva a cada 4096 fotos."""
+    part, feats, start, fresh = 4096, [], time.time(), 0
+    run = tf.function(lambda x: encoder(x, training=False))
+    for n, k in enumerate(range(0, len(plan), part)):
+        saved = progress.load(f"{title}_{n:03d}")
+        if saved is None:
+            # a semente muda com o pedaço, então refazer um pedaço dá o mesmo resultado
+            views = simulate(plan[k:k + part], photos, (seed, n), BATCH)
+            saved = [np.concatenate([run(tf.constant(x)).numpy() for x in views])]
+            progress.save(f"{title}_{n:03d}", saved)
+            fresh += len(saved[0])
+            done = min(k + part, len(plan))
+            print(f"  {title}: {done}/{len(plan)} | {left(start, fresh, fresh + len(plan) - done)}", flush=True)
+            progress.check()
+        feats.append(saved[0])
+    return np.concatenate(feats), np.array([y for _, y in plan])
 
 
 # ----------------------------- camada final -----------------------------
-def fit_head(x, y, start, steps, keep=0.2, val=None):
+def fit_head(x, y, start, steps, keep=KEEP, val=None):
     """Ajusta a camada final sem deixar que ela se afaste demais do que o SigLIP já sabe (keep)."""
     w = tf.Variable(start)
     opt = tf.keras.optimizers.Adam(1e-3)
@@ -327,6 +399,60 @@ def fit_head(x, y, start, steps, keep=0.2, val=None):
     return best if val is not None else w.numpy()
 
 
+def split_encoder(encoder, blocks):
+    """Separa o SigLIP em duas partes que usam os mesmos pesos: a congelada e a que aprende (últimos blocos)."""
+    adds = [op for op in encoder.operations if type(op).__name__ == "Add"]
+    assert len(adds) == 2 * BLOCKS + 1, "Versão do TensorFlow diferente da esperada (use 2.16 ou mais nova)."
+    middle = adds[2 * (BLOCKS - blocks) - 1].output  # cada bloco tem duas somas
+    return tf.keras.Model(encoder.input, middle), tf.keras.Model(middle, encoder.output)
+
+
+def fine_tune(encoder, w, plan, photos, start, seed, rate, title, progress):
+    """Treina juntos a camada final e os últimos blocos do SigLIP. Muda os pesos do encoder; devolve a camada final."""
+    body, tail = split_encoder(encoder, TUNED)
+    variables, w = tail.trainable_variables, tf.Variable(w)
+    opt, opt_w = tf.keras.optimizers.AdamW(rate, weight_decay=0.01), tf.keras.optimizers.Adam(rate * 10)
+    opt.build(variables)
+    opt_w.build([w])
+    state = [*variables, w, *opt.variables, *opt_w.variables]
+    steps, first = len(plan) // BATCH, 0
+    saved = progress.load(title)
+    if saved is not None:
+        first = int(saved[0])
+        for v, value in zip(state, saved[1:]):
+            v.assign(value)
+
+    @tf.function
+    def step(x, y, r):
+        x = tf.stop_gradient(body(x, training=False))
+        with tf.GradientTape() as tape:
+            logits = SCALE * tf.matmul(tail(x, training=True), w, transpose_b=True)
+            loss = tf.reduce_mean(tf.keras.losses.sparse_categorical_crossentropy(y, logits, from_logits=True))
+            total = loss + KEEP * tf.reduce_mean(tf.reduce_sum((w - start) ** 2, 1))
+        grads = tape.gradient(total, [*variables, w])
+        opt.learning_rate.assign(r)
+        opt_w.learning_rate.assign(r * 10)
+        opt.apply_gradients(zip(grads[:-1], variables))
+        opt_w.apply_gradients([(grads[-1], w)])
+        return loss
+
+    began, saved_at, losses = time.time(), time.time(), []
+    views = simulate(plan[first * BATCH:steps * BATCH], photos, (seed, first), BATCH)
+    for s, x in enumerate(views, first + 1):
+        y = np.array([c for _, c in plan[(s - 1) * BATCH:s * BATCH]])
+        r = rate * min(1, s / 200) * 0.5 * (1 + np.cos(np.pi * s / steps))  # sobe devagar no começo e desce até zero
+        losses.append(float(step(tf.constant(x), tf.constant(y), tf.constant(r, tf.float32))))
+        if s % 200 == 0 or s == steps:
+            print(f"  {title}: {s}/{steps} | erro {np.mean(losses):.3f} | {left(began, s - first, steps - first)}",
+                  flush=True)
+            losses = []
+        if time.time() - saved_at > 600 or s == steps:
+            progress.save(title, [np.array(s), *(v.numpy() for v in state)])
+            saved_at = time.time()
+            progress.check()
+    return w.numpy()
+
+
 def temperature(x, y, w):
     """Escala que deixa a confiança mais honesta: entre várias, a que erra menos na validação."""
     def nll(t):
@@ -347,6 +473,53 @@ def download(url, folder):
     return path
 
 
+def report(title, x, y, w, classes):
+    """Acerto nas imagens que ficaram fora do treino, no total e por geração."""
+    ok = (x @ w.T).argmax(1) == y
+    line = f"{title}: {ok.mean() * 100:.1f}%"
+    for g, names in GENERATIONS.items():
+        mask = np.array([c in names for c in classes])[y]
+        if mask.any():
+            line += f" | {g}ª {ok[mask].mean() * 100:.0f}%"
+    print(line, flush=True)
+
+
+def load_items(a):
+    wanted = names_of(a.geracoes)
+    classes, items = list_dataset(a.data, wanted)
+    bad = {classes.index(c) for c in BAD_RENDERS if c in classes}
+    items = [(p, y) for p, y in items if not (y in bad and Path(p).name.startswith(RENDER_PREFIX))]
+    items = drop_unreadable(limit_groups(items, a.por_grupo, a.renders))
+    with ThreadPoolExecutor(os.cpu_count() or 4) as pool:  # imagem toda transparente não serve
+        visible = list(pool.map(lambda i: open_rgba(i[0]).getchannel("A").getbbox() is not None, items))
+    items = [i for i, ok in zip(items, visible) if ok]
+    if len(classes) < 2 or not items:
+        sys.exit(f"Dataset inválido em {a.data}.")
+    empty = {c for i, c in enumerate(classes) if i not in {y for _, y in items}}
+    missing = sorted(((wanted or set()) - set(classes)) | empty)
+    if missing:
+        print(f"ATENÇÃO: faltam imagens de {len(missing)} Pokémon: {', '.join(missing)}")
+    if empty:  # pasta vazia: a classe não pode ficar no modelo
+        keep = [c for c in classes if c not in empty]
+        items = [(p, keep.index(classes[y])) for p, y in items]
+        classes = keep
+    return classes, sorted(items, key=lambda i: (i[1], Path(i[0]).name, i[0]))  # mesma ordem sempre, para continuar
+
+
+def export(encoder, w, classes, folder):
+    inp = tf.keras.Input((SIZE, SIZE, 3))
+    out = L.Dense(len(classes), use_bias=False, activation="softmax", name="pokemon")
+    model = tf.keras.Model(inp, out(encoder(inp)))
+    out.set_weights([w.T])
+    save_labels(classes, folder)
+    conv = tf.lite.TFLiteConverter.from_keras_model(model)
+    conv.optimizations = [tf.lite.Optimize.DEFAULT]
+    path = Path(folder) / "pokemon.tflite"
+    with contextlib.redirect_stdout(io.StringIO()):  # o conversor imprime centenas de linhas sem utilidade
+        path.write_bytes(conv.convert())
+    return model, path
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", nargs="+", default=[str(DATASET_DIR)], help="uma ou mais pastas de imagens")
@@ -354,58 +527,60 @@ def main():
     ap.add_argument("--out", default=str(MODEL_DIR))
     ap.add_argument("--geracoes", type=int, nargs="+", choices=sorted(GENERATIONS), default=[],
                     help="treina só com essas gerações, ex.: --geracoes 1 2 (sem isso: todas as pastas)")
-    ap.add_argument("--vistas", type=int, default=4, help="fotos simuladas por imagem")
+    ap.add_argument("--vistas", type=int, default=400, help="fotos simuladas de cada Pokémon no ajuste fino")
     ap.add_argument("--por-grupo", type=int, default=8, help="máximo de imagens de cada grupo api_... por Pokémon")
-    ap.add_argument("--renders", type=int, default=12, help="máximo de imagens do gerador 3D por Pokémon")
-    ap.add_argument("--passos", type=int, default=2000)
+    ap.add_argument("--renders", type=int, default=16, help="máximo de imagens do gerador 3D por Pokémon")
+    ap.add_argument("--taxa", type=float, default=3e-5, help="velocidade do ajuste fino")
+    ap.add_argument("--horas", type=float, default=0, help="para e guarda o andamento depois desse tempo (0: sem limite)")
+    ap.add_argument("--partes", default=str(ROOT / "treino_parcial"), help="onde guardar o andamento")
     ap.add_argument("--cache", default=str(ROOT / "siglip"), help="onde guardar os pesos baixados")
     a = ap.parse_args()
 
-    wanted = names_of(a.geracoes)
-    classes, items = list_dataset(a.data, wanted)
-    items = drop_unreadable(limit_groups(items, a.por_grupo, a.renders))
-    items = [(p, y) for p, y in items if open_rgba(p).getchannel("A").getbbox()]
-    if len(classes) < 2 or not items:
-        sys.exit(f"Dataset inválido em {a.data}.")
-    if wanted and len(classes) < len(wanted):
-        print(f"ATENÇÃO: faltam {len(wanted) - len(classes)} Pokémon: {', '.join(sorted(wanted - set(classes)))}")
+    classes, items = load_items(a)
     train, val = group_split(items, 0.2, SEED)
-    print("GPU:", ", ".join(g.name for g in tf.config.list_physical_devices("GPU")) or "nenhuma (vai demorar)")
-    print(f"{len(classes)} classes | treino {len(train)} | validação {len(val)}")
+    val = make_plan(val, 8, SEED)
+    # se as imagens ou as opções mudarem, o andamento antigo não serve e o treino recomeça
+    key = (classes, [(Path(p).parent.name, Path(p).name) for p, _ in items], a.vistas, a.taxa, TUNED, "v4")
+    progress = Progress(a.partes, key, a.horas)
+    print("GPU:", ", ".join(g.name for g in tf.config.list_physical_devices("GPU")) or "nenhuma (vai demorar dias)")
+    print(f"{len(classes)} classes | {len(items)} imagens | treino {len(train)} | medida {len(items) - len(train)}")
     photos = load_photos(a.fundos)
     cut = max(1, len(photos) // 10)
+    seen, unseen = photos[:-cut], photos[-cut:]  # a medida usa fundos que o treino nunca viu
 
     z = np.load(download(WEIGHTS_URL, a.cache))
     start = name_vectors(z, download(VOCAB_URL, a.cache), classes)
     encoder = image_encoder(z)
 
-    xt, yt = extract(encoder, train, a.vistas, photos[:-cut], SEED, "treino")
-    xv, yv = extract(encoder, val, 2, photos[-cut:], SEED + 1, "validação")
-    zero = np.mean((xv @ start.T).argmax(1) == yv)
-    acc, steps, w = fit_head(xt, yt, start, a.passos, val=(xv, yv))
+    print("\nEtapa 1 de 3: camada final", flush=True)
+    x, y = extract(encoder, make_plan(train, 40, SEED + 1), seen, SEED + 1, "camada_final", progress)
+    xv, yv = extract(encoder, val, unseen, SEED + 2, "medida_antes", progress)
+    report("Só com os nomes", xv, yv, start, classes)
+    w = fit_head(x, y, start, max(600, 3 * len(classes) // 2))
+    report("Com a camada final", xv, yv, w, classes)
+
+    print("\nEtapa 2 de 3: ajuste fino", flush=True)
+    w = fine_tune(encoder, w, make_plan(train, a.vistas, SEED + 3), seen, start, SEED + 3, a.taxa,
+                  "ajuste_fino", progress)
+    xv, yv = extract(encoder, val, unseen, SEED + 2, "medida_depois", progress)
+    report("Com o ajuste fino", xv, yv, w, classes)
     t = temperature(xv, yv, w)
-    print(f"\nFotos simuladas -> antes do treino {zero*100:.1f}% | depois {acc*100:.1f}% (passo {steps})")
 
-    # Modelo final: mesma receita, agora usando também as imagens da validação.
-    w = fit_head(np.concatenate([xt, xv]), np.concatenate([yt, yv]), start, max(steps, 50))
-    inp = tf.keras.Input((SIZE, SIZE, 3))
-    out = L.Dense(len(classes), use_bias=False, activation="softmax", name="pokemon")
-    model = tf.keras.Model(inp, out(encoder(inp)))
-    out.set_weights([(w * t).T])
+    print("\nEtapa 3 de 3: ajuste final, com todas as imagens", flush=True)
+    w = fine_tune(encoder, w, make_plan(items, a.vistas // 4, SEED + 4), seen, start, SEED + 4, a.taxa / 3,
+                  "ajuste_final", progress)
 
-    folder = Path(a.out)
-    save_labels(classes, folder)
-    conv = tf.lite.TFLiteConverter.from_keras_model(model)
-    conv.optimizations = [tf.lite.Optimize.DEFAULT]
-    path = folder / "pokemon.tflite"
-    path.write_bytes(conv.convert())
+    model, path = export(encoder, w * t, classes, a.out)
     clf = Classifier(path)
     sample = [items[i][0] for i in np.random.default_rng(SEED).choice(len(items), min(40, len(items)), replace=False)]
     x = np.stack([np.asarray(letterbox(Image.open(p), SIZE), np.float32) for p in sample])
     same = np.mean([classes[k] == clf.predict(Image.open(p), 1)[0][0]
                     for p, k in zip(sample, model.predict(x, verbose=0).argmax(1))])
-    print(f"TFLite -> {path.stat().st_size / 1e6:.0f} MB | igual ao original em {same*100:.0f}% de {len(sample)} imagens")
-    print(f"Salvo em {folder}")
+    size = path.stat().st_size
+    print(f"\nTFLite -> {size / 1e6:.1f} MB | igual ao original em {same * 100:.0f}% de {len(sample)} imagens")
+    if size > 100 * 2 ** 20:
+        print("ATENÇÃO: passou de 100 MB, o GitHub não aceita.")
+    print(f"Salvo em {a.out}")
 
 
 if __name__ == "__main__":
