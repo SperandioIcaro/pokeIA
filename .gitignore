@@ -4,11 +4,18 @@ __pycache__/
 
 # Ignore virtual environment directories
 venv/
+.venv/
 env/
 
 # Ignore dataset directory
 dataset/
+datasettemp/
+data/
 test_images/
+fotos_reais/
+fotos_reais_outros/
+dataset3d/
+fundos/
 
 # Ignore Jupyter Notebook checkpoints
 .ipynb_checkpoints/
@@ -20,11 +27,15 @@ Thumbs.db
 # Ignore IDE specific files
 .vscode/
 .idea/
+.qodo/
 
 # Ignore logs and temporary files
 *.log
 *.tmp
 *.swp
+logs/
+logs_geral.txt
+nohup.out
 
 # Ignore compiled files
 *.so
@@ -33,7 +44,13 @@ Thumbs.db
 
 # Ignore configuration files
 *.env
+.env.*
+!.env.example
 *.config
+
+# Chave da conta do Kaggle: nunca vai para o GitHub
+kaggle.json
+
 node_modules
 
 # Ambientes virtuais
@@ -46,3 +63,20 @@ venv/
 # Bibliotecas compiladas do TensorFlow/Clang
 **/libtensorflow_*
 **/libclang.so
+
+# Modelos: só vão para o GitHub o pokemon.tflite, o finder.tflite e o class_names.json de models/
+models/*/
+models_*/
+
+*.keras
+*.h5
+*.pkl
+
+# Pesos do SigLIP baixados pelo treino forte (~760 MB)
+siglip/
+
+# Resultados e imagens de treino baixados
+*.zip
+
+# Fotos do Acertou/Errou baixadas da nuvem
+fotos_nuvem/

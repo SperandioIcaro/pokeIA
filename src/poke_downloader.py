@@ -35,7 +35,7 @@ def get_all_sprites(data):
         elif isinstance(obj, str) and obj.endswith('.png'):
             urls.append(obj)
     extract_urls(data['sprites'])
-    return list(set(urls))
+    return sorted(set(urls))  # ordem fixa: 000.png é sempre a mesma imagem ao rodar de novo
 
 # Modifique a função augment_image:
 def augment_image(img_path, output_dir, num_augmented=3):
@@ -100,6 +100,7 @@ def download_pokemon_images(pokemon_list, min_images=120, augment=False):
                 # Download das sprites
                 with yaspin(text=f"  Buscando dados na API", color="cyan") as spinner:
                     response = requests.get(f"https://pokeapi.co/api/v2/pokemon/{pokemon.lower()}", timeout=15)
+                    response.raise_for_status()
                     data = response.json()
                     urls = get_all_sprites(data)
                     spinner.ok("✔")
@@ -112,7 +113,10 @@ def download_pokemon_images(pokemon_list, min_images=120, augment=False):
                     for idx, url in enumerate(dl_bar):
                         filename = f"{idx:03d}.png"
                         if filename not in existing_files:
-                            img_data = requests.get(url, timeout=10).content
+                            res = requests.get(url, timeout=10)
+                            if not res.ok:  # senão a página de erro seria salva como .png
+                                continue
+                            img_data = res.content
                             with open(os.path.join(dir_path, filename), 'wb') as f:
                                 f.write(img_data)
                             new_downloads += 1
@@ -164,6 +168,7 @@ def download_pokemon_images(pokemon_list, min_images=120, augment=False):
 
 if __name__ == "__main__":
     base_dir = os.path.abspath('dataset')
+    os.makedirs(base_dir, exist_ok=True)
     pokemon_list = [d for d in os.listdir(base_dir) if os.path.isdir(os.path.join(base_dir, d))]
     
     if not pokemon_list:

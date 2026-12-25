@@ -7,3 +7,4 @@ requests
 tqdm
 colorama
 yaspin
+sentencepiece  # só para o src/train_siglip.py

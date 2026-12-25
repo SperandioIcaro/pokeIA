@@ -1,0 +1,6 @@
+# Só o necessário para a API entra na imagem.
+*
+!models
+!src
+**/__pycache__
+!nuvem/requirements.txt

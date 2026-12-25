@@ -26,17 +26,20 @@ except ImportError:
             )
 
 
-def letterbox(img, size=IMG_SIZE):
-    """Mesmo pré-processo do treino: corrige EXIF, achata transparência em cinza,
-    mantém proporção e completa com cinza. Saída: RGB size x size (0..255)."""
+def flatten(img):
+    """Corrige a rotação da câmera (EXIF) e troca transparência por cinza. Saída: RGB."""
     img = ImageOps.exif_transpose(img)
     if img.mode in ("RGBA", "LA", "P"):
         img = img.convert("RGBA")
         bg = Image.new("RGBA", img.size, (GRAY, GRAY, GRAY, 255))
         bg.alpha_composite(img)
         img = bg
-    img = img.convert("RGB")
-    return ImageOps.pad(img, (size, size), method=Image.BILINEAR,
+    return img.convert("RGB")
+
+
+def letterbox(img, size=IMG_SIZE):
+    """Mesmo pré-processo do treino: mantém proporção e completa com cinza. Saída: RGB size x size (0..255)."""
+    return ImageOps.pad(flatten(img), (size, size), method=Image.BILINEAR,
                         color=(GRAY, GRAY, GRAY), centering=(0.5, 0.5))
 
 
@@ -52,6 +55,10 @@ class Classifier:
         self.inp = self.interp.get_input_details()[0]
         self.out = self.interp.get_output_details()[0]
         self.size = int(self.inp["shape"][1])
+        n_out = int(self.out["shape"][-1])
+        if n_out != len(self.labels):  # trocou um arquivo e esqueceu o outro: os nomes sairiam errados
+            raise ValueError(f"O modelo tem {n_out} classes, mas class_names.json tem {len(self.labels)} nomes. "
+                             "Copie pokemon.tflite e class_names.json do mesmo treino.")
         self._lock = threading.Lock()  # o interpreter não é thread-safe
 
     def predict(self, img, top_k=3):

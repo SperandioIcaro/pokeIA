@@ -1,0 +1,18 @@
+# Roda a cada push na main (o gatilho é criado no passo 3 do nuvem/README.md):
+# monta a imagem, guarda no Artifact Registry e troca a versão que está no ar.
+# Memória, limites e permissões do serviço não mudam aqui: ficam em nuvem/configurar.sh.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: [build, -t, "${_IMAGEM}:$BUILD_ID", .]
+  - name: gcr.io/cloud-builders/docker
+    args: [push, "${_IMAGEM}:$BUILD_ID"]
+  - name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args: [run, services, update, pokeia, "--image=${_IMAGEM}:$BUILD_ID", "--region=${_REGIAO}"]
+substitutions:
+  _REGIAO: us-east1
+  _IMAGEM: ${_REGIAO}-docker.pkg.dev/${PROJECT_ID}/pokeia/api
+options:
+  dynamicSubstitutions: true
+  logging: CLOUD_LOGGING_ONLY
+timeout: 1200s
